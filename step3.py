@@ -1,0 +1,160 @@
+from pathlib import Path
+
+from google import genai
+from google.genai import types
+
+MODEL = "gemini-helium"
+NOTES_DIR = Path(__file__).parent / "notes"
+MAX_STEPS = 5
+MAX_RESULTS = 20
+
+client = genai.Client()
+
+
+def list_notes() -> list[dict[str, str]]:
+    """Return the title and filename of each note in the notes folder."""
+    titles = []
+    for path in sorted(NOTES_DIR.glob("*.md")):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        first = lines[0].strip() if lines else ""
+        if first.startswith("# "):
+            title = first[2:].strip()
+        else:
+            title = path.stem
+        titles.append({"filename": path.name, "title": title})
+    return titles
+
+
+def read_note(filename: str) -> str:
+    """Return the text of the note with this filename."""
+    for path in NOTES_DIR.glob("*.md"):
+        if path.name == filename:
+            return path.read_text(encoding="utf-8")
+    return f"No note named {filename}."
+
+
+def search_notes(query: str) -> dict[str, object]:
+    """Return lines that contain the query, and say if the list was cut off."""
+    needle = query.lower()
+    matches = []
+    truncated = False
+    if needle:
+        for path in sorted(NOTES_DIR.glob("*.md")):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if needle in line.lower():
+                    if len(matches) >= MAX_RESULTS:
+                        truncated = True
+                        break
+                    matches.append({"filename": path.name, "line": line.strip()})
+            if truncated:
+                break
+    return {"matches": matches, "truncated": truncated}
+
+
+TOOLS = {
+    "list_notes": list_notes,
+    "read_note": read_note,
+    "search_notes": search_notes,
+}
+
+list_notes_decl = types.FunctionDeclaration(
+    name="list_notes",
+    description=(
+        "Return the title and filename of each note the user has saved. "
+        "Call this when the user asks what notes they have, or asks about "
+        "their note list. This tool takes no inputs and changes nothing."
+    ),
+)
+
+read_note_decl = types.FunctionDeclaration(
+    name="read_note",
+    description=(
+        "Return the full text of one saved note. "
+        "Call this to read a note or to answer questions about what it says. "
+        "The filename must come from list_notes."
+    ),
+    parameters=types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "filename": types.Schema(
+                type=types.Type.STRING,
+                description=(
+                    "The note filename from list_notes, for example 'recursion.md'."
+                ),
+            ),
+        },
+        required=["filename"],
+    ),
+)
+
+search_notes_decl = types.FunctionDeclaration(
+    name="search_notes",
+    description=(
+        "Search all saved notes for a word or phrase and return the matching lines. "
+        "The match ignores letter case. Call this to find which notes mention a topic. "
+        "The result has 'matches' (a list of filename and line) and 'truncated'. "
+        f"The list stops at {MAX_RESULTS} matches. If 'truncated' is True, more matches "
+        "exist; tell the user the list is partial or use a narrower query."
+    ),
+    parameters=types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "query": types.Schema(
+                type=types.Type.STRING,
+                description="The word or phrase to look for, for example 'recursion'.",
+            ),
+        },
+        required=["query"],
+    ),
+)
+
+config = types.GenerateContentConfig(
+    tools=[
+        types.Tool(
+            function_declarations=[list_notes_decl, read_note_decl, search_notes_decl]
+        )
+    ]
+)
+
+prompts = [
+    "Compare my notes on linked lists and graphs",
+]
+
+for prompt in prompts:
+    # Conversation is now a list we add to
+    contents = [types.Content(role="user", parts=[types.Part(text=prompt)])]
+
+    for step in range(MAX_STEPS):
+        response = client.models.generate_content(
+            model=MODEL, contents=contents, config=config
+        )
+
+        if not response.function_calls:
+            print(response.text)
+            break
+
+        reply = response.candidates[0].content if response.candidates else None
+        if reply is None:
+            print("No usable reply.")
+            break
+        contents.append(reply)
+
+        parts = []
+        for call in response.function_calls:
+            print(f"call: {call.name}({call.args})")
+            tool = TOOLS.get(call.name or "")
+            if tool is None:
+                output = {"error": f"Unknown tool: {call.name}"}
+            else:
+                output = {"result": tool(**(call.args or {}))}
+
+            parts.append(
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        id=call.id, name=call.name, response=output
+                    )
+                )
+            )
+        contents.append(types.Content(role="user", parts=parts))
+    else:
+        print(f"Stopped after {MAX_STEPS} steps without a final answer.")
