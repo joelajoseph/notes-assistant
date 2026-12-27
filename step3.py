@@ -1,14 +1,18 @@
 from pathlib import Path
 
+import httpx2
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 
 MODEL = "gemini-helium"
 NOTES_DIR = Path(__file__).parent / "notes"
 MAX_STEPS = 5
 MAX_RESULTS = 20
+TIMEOUT_ERRORS = (httpx2.TimeoutException, TimeoutError)
 
-client = genai.Client()
+client = genai.Client(
+    http_options=types.HttpOptions(timeout=30_000)  # 30 seconds, in ms
+)
 
 
 def list_notes() -> list[dict[str, str]]:
@@ -125,9 +129,19 @@ for prompt in prompts:
     contents = [types.Content(role="user", parts=[types.Part(text=prompt)])]
 
     for step in range(MAX_STEPS):
-        response = client.models.generate_content(
-            model=MODEL, contents=contents, config=config
-        )
+        try:
+            response = client.models.generate_content(
+                model=MODEL, contents=contents, config=config
+            )
+        except errors.APIError as e:
+            print(f"Gemini API error (status {e.code}): {e.message}")
+            break
+        except TIMEOUT_ERRORS:
+            print("Gemini did not answer in time.")
+            break
+        except httpx2.TransportError as e:
+            print(f"Could not reach Gemini: {e}")
+            break
 
         if not response.function_calls:
             print(response.text)
@@ -146,13 +160,14 @@ for prompt in prompts:
             if tool is None:
                 output = {"error": f"Unknown tool: {call.name}"}
             else:
-                output = {"result": tool(**(call.args or {}))}
+                try:
+                    output = {"result": tool(**(call.args or {}))}
+                except Exception as e:
+                    output = {"error": f"{type(e).__name__}: {e}"}
 
             parts.append(
-                types.Part(
-                    function_response=types.FunctionResponse(
-                        id=call.id, name=call.name, response=output
-                    )
+                types.Part.from_function_response(
+                    name=call.name or "", response=output, id=call.id
                 )
             )
         contents.append(types.Content(role="user", parts=parts))
