@@ -120,14 +120,8 @@ config = types.GenerateContentConfig(
     ]
 )
 
-prompts = [
-    "Compare my notes on linked lists and graphs",
-]
-
-for prompt in prompts:
-    # Conversation is now a list we add to
-    contents = [types.Content(role="user", parts=[types.Part(text=prompt)])]
-
+def run_turn(contents: list[types.Content]) -> bool:
+    """Run the tool loop for one turn. Return True if it got a final answer."""
     for step in range(MAX_STEPS):
         try:
             response = client.models.generate_content(
@@ -135,22 +129,27 @@ for prompt in prompts:
             )
         except errors.APIError as e:
             print(f"Gemini API error (status {e.code}): {e.message}")
-            break
+            return False
         except TIMEOUT_ERRORS:
             print("Gemini did not answer in time.")
-            break
+            return False
         except httpx2.TransportError as e:
             print(f"Could not reach Gemini: {e}")
-            break
-
-        if not response.function_calls:
-            print(response.text)
-            break
+            return False
 
         reply = response.candidates[0].content if response.candidates else None
+
+        if not response.function_calls:
+            if reply is None or not response.text:
+                print("No usable reply.")
+                return False
+            print(response.text)
+            contents.append(reply)
+            return True
+
         if reply is None:
             print("No usable reply.")
-            break
+            return False
         contents.append(reply)
 
         parts = []
@@ -171,5 +170,24 @@ for prompt in prompts:
                 )
             )
         contents.append(types.Content(role="user", parts=parts))
-    else:
-        print(f"Stopped after {MAX_STEPS} steps without a final answer.")
+
+    print(f"Stopped after {MAX_STEPS} steps without a final answer.")
+    return False
+
+
+contents = []
+
+try:
+    while True:
+        prompt = input("You: ").strip()
+        if not prompt:
+            continue
+        if prompt.lower() == "quit":
+            break
+
+        start = len(contents)
+        contents.append(types.Content(role="user", parts=[types.Part(text=prompt)]))
+        if not run_turn(contents):
+            del contents[start:]
+except (KeyboardInterrupt, EOFError):
+    print("\nBye.")
