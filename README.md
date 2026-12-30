@@ -2,11 +2,11 @@
 
 A small CLI assistant built with Python and the Gemini API that answers questions about local Markdown notes.
 
-I built this as a learning project to understand **tool-use**, **function calling**, and the **basics of AI agents**—specifically how a model decides when to call Python functions, how tool outputs get fed back into the conversation, and how to handle multi-step loops and errors safely.
+I built this as a learning project to understand tool-use, function calling, and the basics of AI agents. It taught me how a model decides when to call Python functions, how tool outputs get fed back into the conversation, and how to handle multi-step loops and errors safely.
 
 ## How It Works
 
-When you ask a question, `chat.py` runs a bounded tool-calling loop (`run_turn`) with up to **5 steps** per turn:
+When you ask a question, `chat.py` runs a bounded tool-calling loop (`run_turn`) with up to 5 steps per turn:
 
 1. Sends the conversation history, a `system_instruction`, and the tool declarations to Gemini (`gemini-helium`).
 2. If Gemini replies with plain text, prints the answer and saves it to the conversation history.
@@ -42,8 +42,6 @@ The Gemini SDK reads `GEMINI_API_KEY` (or `GOOGLE_API_KEY`, if both are set) fro
 ```bash
 export GEMINI_API_KEY="your-api-key-here"
 ```
-
-> `.env` is listed in `.gitignore`, but `chat.py` does not auto-load `.env` files—make sure the variable is exported in your shell.
 
 ### 3. Add your notes
 
