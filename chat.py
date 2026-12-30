@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import httpx2
@@ -9,17 +10,33 @@ NOTES_DIR = Path(__file__).parent / "notes"
 MAX_STEPS = 5
 MAX_RESULTS = 20
 TIMEOUT_ERRORS = (httpx2.TimeoutException, TimeoutError)
-
-client = genai.Client(
-    http_options=types.HttpOptions(timeout=30_000)  # 30 seconds, in ms
+SYSTEM_INSTRUCTION = (
+    "You are a helpful assistant for the user's Markdown notes. "
+    "Use the available tools (list_notes, read_note, search_notes) to answer "
+    "questions about what is in the user's notes. "
+    "Base claims about the user's notes on tool outputs—cite the note filename "
+    "when referencing specific content, and say clearly if the notes do not "
+    "contain the requested information."
 )
+
+
+def _ensure_notes_dir() -> None:
+    if not NOTES_DIR.is_dir():
+        raise FileNotFoundError(
+            f"Notes folder not found at {NOTES_DIR}. Create it and add .md files."
+        )
 
 
 def list_notes() -> list[dict[str, str]]:
     """Return the title and filename of each note in the notes folder."""
+    _ensure_notes_dir()
     titles = []
     for path in sorted(NOTES_DIR.glob("*.md")):
-        lines = path.read_text(encoding="utf-8").splitlines()
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except UnicodeDecodeError:
+            print(f"Warning: skipped {path.name} (not valid UTF-8).")
+            continue
         first = lines[0].strip() if lines else ""
         if first.startswith("# "):
             title = first[2:].strip()
@@ -31,20 +48,30 @@ def list_notes() -> list[dict[str, str]]:
 
 def read_note(filename: str) -> str:
     """Return the text of the note with this filename."""
+    _ensure_notes_dir()
     for path in NOTES_DIR.glob("*.md"):
         if path.name == filename:
-            return path.read_text(encoding="utf-8")
+            try:
+                return path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                return f"Could not read {filename}: file is not valid UTF-8."
     return f"No note named {filename}."
 
 
 def search_notes(query: str) -> dict[str, object]:
     """Return lines that contain the query, and say if the list was cut off."""
+    _ensure_notes_dir()
     needle = query.lower()
     matches = []
     truncated = False
     if needle:
         for path in sorted(NOTES_DIR.glob("*.md")):
-            for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                lines = path.read_text(encoding="utf-8").splitlines()
+            except UnicodeDecodeError:
+                print(f"Warning: skipped {path.name} (not valid UTF-8).")
+                continue
+            for line in lines:
                 if needle in line.lower():
                     if len(matches) >= MAX_RESULTS:
                         truncated = True
@@ -113,14 +140,16 @@ search_notes_decl = types.FunctionDeclaration(
 )
 
 config = types.GenerateContentConfig(
+    system_instruction=SYSTEM_INSTRUCTION,
     tools=[
         types.Tool(
             function_declarations=[list_notes_decl, read_note_decl, search_notes_decl]
         )
-    ]
+    ],
 )
 
-def run_turn(contents: list[types.Content]) -> bool:
+
+def run_turn(client: genai.Client, contents: list[types.Content]) -> bool:
     """Run the tool loop for one turn. Return True if it got a final answer."""
     for step in range(MAX_STEPS):
         try:
@@ -175,19 +204,35 @@ def run_turn(contents: list[types.Content]) -> bool:
     return False
 
 
-contents = []
+def main() -> None:
+    if not NOTES_DIR.is_dir():
+        print(
+            f"Notes folder not found at {NOTES_DIR}. "
+            "Create it and add .md files before running this assistant.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
 
-try:
-    while True:
-        prompt = input("You: ").strip()
-        if not prompt:
-            continue
-        if prompt.lower() == "quit":
-            break
+    client = genai.Client(
+        http_options=types.HttpOptions(timeout=30_000)  # 30 seconds, in ms
+    )
+    contents: list[types.Content] = []
 
-        start = len(contents)
-        contents.append(types.Content(role="user", parts=[types.Part(text=prompt)]))
-        if not run_turn(contents):
-            del contents[start:]
-except (KeyboardInterrupt, EOFError):
-    print("\nBye.")
+    try:
+        while True:
+            prompt = input("You: ").strip()
+            if not prompt:
+                continue
+            if prompt.lower() == "quit":
+                break
+
+            start = len(contents)
+            contents.append(types.Content(role="user", parts=[types.Part(text=prompt)]))
+            if not run_turn(client, contents):
+                del contents[start:]
+    except (KeyboardInterrupt, EOFError):
+        print("\nBye.")
+
+
+if __name__ == "__main__":
+    main()
