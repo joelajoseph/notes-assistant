@@ -1,8 +1,11 @@
 import json
+import time
 from pathlib import Path
 
+import httpx2
 import numpy as np
 from google import genai
+from google.genai import errors, types
 
 from chunk import chunk_markdown
 
@@ -10,6 +13,39 @@ MODEL = "gemini-embedding-2"
 NOTES_DIR = Path(__file__).parent / "notes"
 VECTORS_PATH = Path(__file__).parent / "vectors.npy"
 CHUNKS_PATH = Path(__file__).parent / "chunks.json"
+MAX_RETRIES = 3
+RETRY_DELAY = 2.0
+TIMEOUT_ERRORS = (httpx2.TimeoutException, TimeoutError)
+
+
+def get_embedding(client: genai.Client, text: str) -> list[float]:
+    """Return the embedding for text. Retry when Gemini says rate limit (429)."""
+    for attempt in range(1, MAX_RETRIES + 1):
+        try:
+            response = client.models.embed_content(model=MODEL, contents=text)
+        except errors.APIError as e:
+            if e.code == 429 and attempt < MAX_RETRIES:
+                wait = RETRY_DELAY * 2 ** (attempt - 1)
+                print(
+                    f"Rate limited. Waiting {wait:g}s before retry "
+                    f"{attempt}/{MAX_RETRIES - 1}."
+                )
+                time.sleep(wait)
+                continue
+            if e.code == 429:
+                raise RuntimeError("Gemini rate limit reached. Wait and try again.") from e
+            raise RuntimeError(f"Gemini API error (status {e.code}): {e.message}") from e
+        except TIMEOUT_ERRORS:
+            raise RuntimeError("Gemini did not answer in time.") from None
+        except httpx2.TransportError as e:
+            raise RuntimeError(f"Could not reach Gemini: {e}") from e
+
+        embeddings = response.embeddings
+        values = embeddings[0].values if embeddings else None
+        if not values:
+            raise RuntimeError("No embedding returned for the text.")
+        return list(values)
+    raise RuntimeError("Gemini rate limit reached. Wait and try again.")
 
 
 def main() -> None:
@@ -22,16 +58,17 @@ def main() -> None:
         print(f"No chunks found in {NOTES_DIR}. Add .md files and try again.")
         return
 
-    client = genai.Client()
+    client = genai.Client(
+        http_options=types.HttpOptions(timeout=30_000)  # 30 seconds, in ms
+    )
     vectors = []
     for i, chunk in enumerate(chunks, start=1):
         title = chunk["heading"] or "none"
         doc = f"title: {title} | text: {chunk['text']}"
-        response = client.models.embed_content(model=MODEL, contents=doc)
-        embeddings = response.embeddings
-        values = embeddings[0].values if embeddings else None
-        if not values:
-            print(f"No embedding returned for {chunk['source']} | {title}.")
+        try:
+            values = get_embedding(client, doc)
+        except RuntimeError as e:
+            print(f"Stopped at {i}/{len(chunks)}: {e}")
             return
         vectors.append(values)
         print(f"embedded {i}/{len(chunks)}: {chunk['source']} | {title}")
