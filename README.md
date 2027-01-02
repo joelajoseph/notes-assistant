@@ -1,8 +1,8 @@
 # Notes Assistant
 
-A small CLI assistant built with Python and the Gemini API that answers questions about local Markdown notes using both tool-calling and a basic RAG (retrieval-augmented generation) pipeline.
+A small CLI assistant built with Python and the Gemini API that answers questions about local Markdown notes using both tool-calling and a basic RAG pipeline.
 
-I built this as a learning project to understand tool-use, function calling, embeddings, semantic search, and the basics of AI agents. In **v2.0**, it adds a local Markdown chunking and embedding pipeline (`chunk.py`, `embed.py`, `search.py`, `answer.py`) and exposes semantic search as a tool inside `chat.py`.
+I built this as a learning project to understand tool-use, function calling, embeddings, and Retrieval-Augmented Generation (RAG). In **v2.0**, it adds a local Markdown chunking and embedding pipeline (`chunk.py`, `embed.py`, `search.py`, `answer.py`) and exposes it as a tool inside `chat.py`.
 
 ## How It Works
 
@@ -24,9 +24,9 @@ When you ask a question, `chat.py` runs a bounded tool-calling loop (`run_turn`)
 
 ## Tools
 
-`list_notes`, `read_note`, and `search_notes` read your top-level `*.md` files **live** from `notes/` (subfolders are not scanned). By contrast, `semantic_search` queries the **saved** vectors in `vectors.npy` and chunk data in `chunks.json`.
+`list_notes`, `read_note`, and `search_notes` read your top-level `*.md` files **live** from `notes/` (subfolders are not scanned). However, `semantic_search` queries the **saved** vectors in `vectors.npy` and chunk data in `chunks.json`.
 
-> **Important:** After adding, editing, or deleting notes, rerun `python embed.py` to rebuild `vectors.npy` and `chunks.json`. Until you do, `search_notes` and `read_note` will see your latest edits, while `semantic_search` (and `search.py` / `answer.py`) will continue searching the older saved index.
+Therefore, after adding, editing, or deleting notes, you should rerun `python embed.py` to rebuild `vectors.npy` and `chunks.json`. Until you do, `search_notes` and `read_note` will see your latest edits, while `semantic_search` (and `search.py` / `answer.py`) will continue searching the older saved index.
 
 | Tool | Inputs | What it does |
 | --- | --- | --- |
