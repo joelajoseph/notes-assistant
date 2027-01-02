@@ -5,6 +5,8 @@ import httpx2
 from google import genai
 from google.genai import errors, types
 
+from search import search
+
 MODEL = "gemini-helium"
 NOTES_DIR = Path(__file__).parent / "notes"
 MAX_STEPS = 5
@@ -12,8 +14,10 @@ MAX_RESULTS = 20
 TIMEOUT_ERRORS = (httpx2.TimeoutException, TimeoutError)
 SYSTEM_INSTRUCTION = (
     "You are a helpful assistant for the user's Markdown notes. "
-    "Use the available tools (list_notes, read_note, search_notes) to answer "
+    "Use the available tools (list_notes, read_note, search_notes, semantic_search) to answer "
     "questions about what is in the user's notes. "
+    "semantic_search always returns results, even unrelated ones, "
+    "so check that a chunk answers the question before using it. "
     "Base claims about the user's notes on tool outputs—cite the note filename "
     "when referencing specific content, and say clearly if the notes do not "
     "contain the requested information."
@@ -82,10 +86,27 @@ def search_notes(query: str) -> dict[str, object]:
     return {"matches": matches, "truncated": truncated}
 
 
+def semantic_search(query: str) -> dict[str, object]:
+    """Return the top chunks that are closest in meaning to the query."""
+    if not query.strip():
+        return {"results": []}
+    results = []
+    for _, chunk in search(query):
+        results.append(
+            {
+                "source": chunk["source"],
+                "heading": chunk["heading"] or "none",
+                "text": chunk["text"],
+            }
+        )
+    return {"results": results}
+
+
 TOOLS = {
     "list_notes": list_notes,
     "read_note": read_note,
     "search_notes": search_notes,
+    "semantic_search": semantic_search,
 }
 
 list_notes_decl = types.FunctionDeclaration(
@@ -121,8 +142,9 @@ read_note_decl = types.FunctionDeclaration(
 search_notes_decl = types.FunctionDeclaration(
     name="search_notes",
     description=(
-        "Search all saved notes for a word or phrase and return the matching lines. "
-        "The match ignores letter case. Call this to find which notes mention a topic. "
+        "Search all saved notes for an exact word or phrase and return the matching lines. "
+        "The match ignores letter case. Use this to find exact words, a specific term, "
+        "or which notes mention a word. To search by meaning instead, use semantic_search. "
         "The result has 'matches' (a list of filename and line) and 'truncated'. "
         f"The list stops at {MAX_RESULTS} matches. If 'truncated' is True, more matches "
         "exist; tell the user the list is partial or use a narrower query."
@@ -132,7 +154,31 @@ search_notes_decl = types.FunctionDeclaration(
         properties={
             "query": types.Schema(
                 type=types.Type.STRING,
-                description="The word or phrase to look for, for example 'recursion'.",
+                description="The exact word or phrase to look for, for example 'recursion'.",
+            ),
+        },
+        required=["query"],
+    ),
+)
+
+semantic_search_decl = types.FunctionDeclaration(
+    name="semantic_search",
+    description=(
+        "Find saved notes by meaning and return the top 3 matching chunks. "
+        "Use this when the user asks about an idea or topic and you do not know "
+        "the exact words in the notes, or when search_notes finds nothing. "
+        "To find exact words or a specific term, use search_notes instead. "
+        "Each result has 'source' (note filename), 'heading' (section path), and 'text'."
+    ),
+    parameters=types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "query": types.Schema(
+                type=types.Type.STRING,
+                description=(
+                    "The topic or question to search for by meaning, "
+                    "for example 'how to remove a node from a tree'."
+                ),
             ),
         },
         required=["query"],
@@ -143,7 +189,12 @@ config = types.GenerateContentConfig(
     system_instruction=SYSTEM_INSTRUCTION,
     tools=[
         types.Tool(
-            function_declarations=[list_notes_decl, read_note_decl, search_notes_decl]
+            function_declarations=[
+                list_notes_decl,
+                read_note_decl,
+                search_notes_decl,
+                semantic_search_decl,
+            ]
         )
     ],
 )
