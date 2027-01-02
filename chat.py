@@ -5,7 +5,7 @@ import httpx2
 from google import genai
 from google.genai import errors, types
 
-from search import search
+from search import TOP_K, search
 
 MODEL = "gemini-helium"
 NOTES_DIR = Path(__file__).parent / "notes"
@@ -19,7 +19,8 @@ SYSTEM_INSTRUCTION = (
     "semantic_search always returns results, even unrelated ones, "
     "so check that a chunk answers the question before using it. "
     "Base claims about the user's notes on tool outputs—cite the note filename "
-    "when referencing specific content, and say clearly if the notes do not "
+    "(and heading when using semantic_search) when referencing specific content, "
+    "and say clearly if the notes do not "
     "contain the requested information."
 )
 
@@ -86,12 +87,15 @@ def search_notes(query: str) -> dict[str, object]:
     return {"matches": matches, "truncated": truncated}
 
 
-def semantic_search(query: str) -> dict[str, object]:
+def semantic_search(
+    query: str,
+    client: genai.Client | None = None,
+) -> dict[str, object]:
     """Return the top chunks that are closest in meaning to the query."""
     if not query.strip():
         return {"results": []}
     results = []
-    for _, chunk in search(query):
+    for _, chunk in search(query, k=TOP_K, client=client):
         results.append(
             {
                 "source": chunk["source"],
@@ -164,7 +168,7 @@ search_notes_decl = types.FunctionDeclaration(
 semantic_search_decl = types.FunctionDeclaration(
     name="semantic_search",
     description=(
-        "Find saved notes by meaning and return the top 3 matching chunks. "
+        f"Find saved notes by meaning and return the top {TOP_K} matching chunks. "
         "Use this when the user asks about an idea or topic and you do not know "
         "the exact words in the notes, or when search_notes finds nothing. "
         "To find exact words or a specific term, use search_notes instead. "
@@ -240,7 +244,14 @@ def run_turn(client: genai.Client, contents: list[types.Content]) -> bool:
                 output = {"error": f"Unknown tool: {call.name}"}
             else:
                 try:
-                    output = {"result": tool(**(call.args or {}))}
+                    if call.name == "semantic_search":
+                        output = {
+                            "result": semantic_search(
+                                **(call.args or {}), client=client
+                            )
+                        }
+                    else:
+                        output = {"result": tool(**(call.args or {}))}
                 except Exception as e:
                     output = {"error": f"{type(e).__name__}: {e}"}
 

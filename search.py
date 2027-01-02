@@ -9,29 +9,49 @@ from embed import get_embedding
 
 VECTORS_PATH = Path(__file__).parent / "vectors.npy"
 CHUNKS_PATH = Path(__file__).parent / "chunks.json"
+TOP_K = 3
 
 
-def search(question: str, k: int = 3) -> list[tuple[float, dict]]:
+def search(
+    question: str,
+    k: int = TOP_K,
+    client: genai.Client | None = None,
+) -> list[tuple[float, dict]]:
     """Return up to k (score, chunk) pairs, best first."""
+    if k < 0:
+        raise ValueError("k must not be negative.")
+    if k == 0:
+        return []
+
     if not VECTORS_PATH.is_file() or not CHUNKS_PATH.is_file():
         raise FileNotFoundError(
             "Run embed.py first to create vectors.npy and chunks.json."
         )
 
     matrix = np.load(VECTORS_PATH)
+    if matrix.ndim != 2:
+        raise ValueError("vectors.npy must be a 2D array. Run embed.py again.")
     chunks = json.loads(CHUNKS_PATH.read_text(encoding="utf-8"))
     if len(chunks) != matrix.shape[0]:
         raise ValueError(
             f"chunks.json has {len(chunks)} chunks but vectors.npy has "
             f"{matrix.shape[0]} rows. Run embed.py again."
         )
+    if not chunks:
+        return []
 
-    client = genai.Client(
-        http_options=types.HttpOptions(timeout=30_000)  # 30 seconds, in ms
-    )
+    if client is None:
+        client = genai.Client(
+            http_options=types.HttpOptions(timeout=30_000)  # 30 seconds, in ms
+        )
     query = f"task: search result | query: {question}"
     values = get_embedding(client, query)
     query_vector = np.array(values, dtype=np.float32)
+    if matrix.shape[1] != query_vector.shape[0]:
+        raise ValueError(
+            f"vectors.npy has {matrix.shape[1]} dimensions but the query "
+            f"embedding has {query_vector.shape[0]}. Run embed.py again."
+        )
 
     dots = matrix @ query_vector
     lengths = np.linalg.norm(matrix, axis=1) * np.linalg.norm(query_vector)

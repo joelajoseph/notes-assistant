@@ -33,8 +33,11 @@ def main() -> None:
         print("No question given.")
         return
 
+    client = genai.Client(
+        http_options=types.HttpOptions(timeout=30_000)  # 30 seconds, in ms
+    )
     try:
-        results = search.search(question)
+        results = search.search(question, client=client)
     except (FileNotFoundError, ValueError, RuntimeError) as e:
         print(e)
         return
@@ -49,9 +52,6 @@ def main() -> None:
         print(f"{rank}. score={score:.4f} | {chunk['source']} | {heading}")
     print()
 
-    client = genai.Client(
-        http_options=types.HttpOptions(timeout=30_000)  # 30 seconds, in ms
-    )
     prompt = build_prompt(question, results)
     try:
         response = client.models.generate_content(model=MODEL, contents=prompt)
